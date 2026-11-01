@@ -6,8 +6,9 @@ measurements/*.mp4
 pocs/**/output/
 pocs/**/screenshots/*.jpg
 
-# 模型權重：YOLO 基礎權重可重新下載，不進版控；已訓練的小型模型權重保留
+# 模型權重：YOLO 基礎權重與根目錄共用副本不進版控（ST-GCN 訓練權重保留於 pocs/poc_01_stgcn/checkpoints/）
 weights/*.pt
+weights/*.pth
 weights/*.onnx
 
 # Python 與環境
