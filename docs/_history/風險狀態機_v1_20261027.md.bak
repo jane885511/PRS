@@ -1,0 +1,143 @@
+# 風險狀態機（Risk State Machine）
+
+版本：2026-10-27
+適用：poc_pedestrian_stgcn / 企劃書模組 5（Risk Engine）
+目的：把 p_cross、TTC、盲區假設性突圍三個訊號，收斂成單一、可實作、可驗證的狀態；解決「誰覆蓋誰、何時升、何時降、抖動怎麼辦」。
+
+---
+
+## 1. 設計原則
+
+1. 升階立即、降階延遲（asymmetric hysteresis）：安全寧可早報，但不能抖。
+2. 確認為主、推定為輔：只有「真的看到目標且軌跡進走廊」才能進紅燈；盲區推演最多到黃燈（唯一例外：Phantom 重現且 TTC 進紅區）。
+3. 資料無效不得升級：內參、車速、骨架品質任一缺失，該訊號只能輸出 UNKNOWN，不得觸發警報（避免用假資料報警）。
+4. 狀態綁定 track ID：新 ID 一律從 SAFE 起算，不繼承前一個目標的紅燈。
+5. 每個狀態都必須有可觀測輸出（HUD、badge、音效、log），否則無法驗收。
+
+---
+
+## 2. 狀態定義（內部 6 態，外部 4 色）
+
+| 內部狀態 | 外部呈現 | 語義 | 觸發來源 |
+|---|---|---|---|
+| CRUISE | 綠 | 無目標進入行駛包絡線，或進入者 TTC 充裕 | 預設 |
+| TRACK_WATCH | 灰白（不加色） | 目標在走廊附近、意圖未定，僅追蹤不警告 | p_cross 0.35–0.70 或 TTC 3–6s |
+| CAUTION_TRACK | 黃 | 顯性目標有碰撞可能（TTC 進黃區或意圖明確接近） | TTC ≤3.0s 或 (p_cross ≥0.70 且 TTC ≤4.0s) |
+| CAUTION_BLIND | 黃（陰影扇區） | 盲區推演：可能有行人衝出，但未確認 | d_lateral ≤2.5m 且 t_ego ≤2.0s |
+| ALERT | 紅 | 確認級危險（顯性目標或 Phantom 推定） | TTC ≤1.5s 且 p_cross ≥0.5；或 Phantom TTC ≤1.5s |
+| DEGRADED | 灰（閃爍外框） | 感測/參數無效，風險無法評估 | 車速無效、內參未校準、連續偵測失敗 |
+
+優先序（同時成立時取最高）：ALERT > CAUTION_BLIND > CAUTION_TRACK > TRACK_WATCH > CRUISE。
+DEGRADED 不覆蓋 ALERT（紅燈永遠優先），但要在角落顯示「評估降級」標記。
+
+---
+
+## 3. 輸入訊號與有效性
+
+| 訊號 | 來源 | 有效條件 | 無效時 |
+|---|---|---|---|
+| p_cross | ST-GCN 意圖頭 + 校準曲線 | 骨架平均信心 ≥0.30、展開 >5px、track age ≥3 幀 | 視為 UNKNOWN，不升階 |
+| TTC | 目標預測軌跡 ∩ 自車包絡線 | 車速有效、目標在走廊內、軌跡錨定誤差 ≤80px | 不計算，退回僅意圖判斷 |
+| t_ego | 盲區轉角距離 / 車速 | 車速有效 | BLIND 訊號輸出 UNKNOWN（→ DEGRADED 提示） |
+| d_lateral | 幾何（BEV 公尺） | 內參已校準 | 同上 |
+| Phantom 軌跡 | 卡爾曼外推 | 遮蔽前有 ≥5 幀真實觀測 | 不啟動 |
+
+車速來源未定（待驗證清單 D4）之前，AC 全線只能跑「意圖 + 盲區距離」模式，此模式上限為 CAUTION_BLIND，不得出紅燈。
+
+---
+
+## 4. 狀態轉移（每幀評估，30fps）
+
+### 4.1 顯性目標（per track）
+
+```
+CRUISE ──(TTC≤6.0)──► TRACK_WATCH
+TRACK_WATCH ──(TTC≤3.0 或 p≥0.70&TTC≤4.0)──► CAUTION_TRACK
+CAUTION_TRACK ──(TTC≤1.5 & p≥0.50, 連續2幀)──► ALERT
+ALERT ──(TTC>1.9 & p<0.60 持續5幀, 或目標消失)──► CAUTION_TRACK
+CAUTION_TRACK ──(TTC>3.4 且 p<0.30 持續10幀)──► TRACK_WATCH
+TRACK_WATCH ──(TTC>6.0 或 離開走廊, 持續15幀)──► CRUISE
+```
+
+- 進入 ALERT 需連續 2 幀（66ms）成立；離開需連續 5 幀（167ms）成立。
+- 目標離開走廊（橫向超出包絡線 + 0.5m）→ 直接降回 TRACK_WATCH，不經 CAUTION。
+- 目標 ID 切換 → 新 ID 從 CRUISE 起算，舊 ID 狀態丟棄。
+
+### 4.2 盲區（per obstacle）
+
+```
+（無障礙物）──► 不評估
+障礙物存在 ──(d_lateral>3.0 或 t_ego>2.6)──► 無警報
+障礙物存在 ──(d_lateral≤2.5 & t_ego≤2.0 連續2幀)──► CAUTION_BLIND
+CAUTION_BLIND ──(d_lateral>3.0 或 t_ego>2.6 持續10幀)──► 無警報
+CAUTION_BLIND ──(Phantom 重現且 TTC≤1.5)──► ALERT（badge 標「推定」）
+```
+
+- CAUTION_BLIND 永遠不會「因為時間久」自己升成 ALERT；只有 Phantom 真的重現才升。
+- 車速無效 → 整段跳過，狀態設 DEGRADED，不顯示黃色扇區（避免無依據的視覺警示）。
+
+### 4.3 全域聚合
+
+每幀：`global = max(所有 track 狀態, 所有 obstacle 狀態, DEGRADED)`，採用第 2 節優先序。
+音效綁全域狀態；HUD 顏色綁目標自身狀態（黃框 + 紅框可同時存在）。
+
+---
+
+## 5. 遲滯與防抖參數（可調，先給初值）
+
+| 參數 | 初值 | 說明 |
+|---|---|---|
+| enter_alert_frames | 2 | 升紅確認幀數 |
+| exit_alert_frames | 5 | 降紅確認幀數 |
+| exit_alert_ttc | 1.9 s | 降紅門檻（比升紅 1.5 高 0.4） |
+| enter_caution_frames | 3 | 升黃確認 |
+| exit_caution_frames | 10 | 降黃確認 |
+| exit_caution_ttc | 3.4 s | 降黃門檻 |
+| blind_exit_margin | 0.5 m / 0.6 s | 盲區降階裕度 |
+| realert_cooldown | 1.0 s | 紅→黃後 1 秒內不得再升紅，除非 TTC≤1.0 |
+| state_log_hz | 30 | 每幀寫狀態，供誤報/抖動統計 |
+
+所有數值放 configs/default.yaml 的 `risk:` 區塊，不寫死在程式碼。
+
+---
+
+## 6. 每狀態的輸出契約
+
+| 狀態 | HUD 框 | Badge | BEV | 音效 | Log |
+|---|---|---|---|---|---|
+| CRUISE | 白 | ID + 機率 | 無陰影 | 無 | state=cruise |
+| TRACK_WATCH | 白 | ID + p(cross) | 無 | 無 | state=watch |
+| CAUTION_TRACK | 黃 | ID + p + TTC | 目標軌跡 | 單短嗶（500ms，可關） | state=caution |
+| CAUTION_BLIND | 黃（障礙物框） | 「盲區 t_ego 1.6s」 | 黃色陰影扇區 | 單短嗶 | state=blind_caution |
+| ALERT | 紅（閃爍 5Hz） | ID + TTC + p | 紅色軌跡 + 扇區 | 連續急促（≥2Hz） | state=alert |
+| DEGRADED | 灰閃 | 「評估降級：車速無效」 | 不畫陰影 | 無 | state=degraded + reason |
+
+---
+
+## 7. 與現有程式的接點
+
+- 現況：`utils/visualization.py` 以 p_cross 0.35/0.70 直接映射 SAFE/CAUTION/HIGH_ALERT，且 `show_risk_color=False` 全關。這是「單訊號顏色映射」，不是狀態機。
+- 新增 `utils/risk_state.py`：
+  - `class TargetStateMachine`：per-track，update(p, ttc, valid, in_corridor)
+  - `class BlindZoneStateMachine`：per-obstacle，update(d_lateral, t_ego, phantom_ttc, valid)
+  - `class RiskAggregator`：回傳 global state + 各目標 state
+- `pipeline/demo.py` / `demo_dual.py` 改為：先算 state，再交 `draw_pedestrian_prediction(..., risk_state=...)`；visualization 只負責畫，不再做閾值判斷。
+- `train/eval*.py` 不動（那是模型層）。
+- 每幀寫 `output/state_log.csv`（frame, track_id, state, p, ttc, d_lateral, t_ego, reason），供 F1/F2/D3 驗收統計。
+
+---
+
+## 8. 驗收方式（對應待驗證清單）
+
+1. F1：用有驚險事件的片段回放，比對狀態機分級與人工標註的一致率（目標 ≥80%）。
+2. F2：確認 p_cross 與 TTC 衝突案例（p 高但 TTC 遠）落在 TRACK_WATCH/CAUTION_TRACK，不會誤升紅。
+3. D3：10 分鐘正常行駛片段，統計 CAUTION 以上觸發次數（目標 <1 次/分鐘）與紅燈誤報（應為 0）。
+4. 抖動：同一目標 5 秒內狀態翻轉次數（紅↔黃）應 ≤1 次。
+5. DEGRADED：拔掉車速輸入，確認只退化為灰階提示、不出現紅黃誤報。
+
+---
+
+## 9. 尚未決定的兩件事（需 user 裁決）
+
+1. 車速來源：OBD-II / 手機 GPS / 純視覺估測。未定之前，狀態機只能跑「無車速模式」（上限 CAUTION_BLIND）。
+2. 音效政策：黃燈是否出聲。車機情境建議只紅燈出聲（避免疲勞），展示情境可全出聲。

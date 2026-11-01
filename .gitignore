@@ -1,0 +1,19 @@
+# 資料與產出（不進版控，實際位置見 README 的「資料位置」）
+data/
+output/
+measurements/*.mp4
+
+# 模型權重：本 repo 只放已畢業的模型，訓練產物留 poc repo
+weights/*.pt
+weights/*.onnx
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# 雜項
+*.log
+*.tmp
+.DS_Store

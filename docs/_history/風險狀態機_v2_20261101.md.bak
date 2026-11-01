@@ -1,0 +1,275 @@
+# 風險狀態機（Risk State Machine）v2
+
+版本：2026-11-01（v1 為 2026-10-27，備份 docs/風險狀態機_v1_20261027.md.bak）
+適用：poc_pedestrian_stgcn / 企劃書模組 5（Risk Engine）
+目的：把「顯性行人、遮蔽推定行人、障礙物本體」三類風險對象的訊號，收斂成單一、可實作、可驗證的狀態；解決「誰覆蓋誰、何時升、何時降、抖動怎麼辦」。
+
+---
+
+## 0. v1 → v2 變更摘要
+
+v1 只處理「顯性行人」一條主線，障礙物僅作為盲區產生器（4.2 節），造成三個結構問題：
+
+| # | v1 的問題 | v2 的處理 |
+|---|---|---|
+| 1 | 靜態障礙物不可能升紅燈：ALERT 條件含 p_cross，障礙物無骨架 → UNKNOWN → 依「資料無效不得升級」永久卡在低階 | 5.1 節把「確認目標分支」一般化為三種子型（R1 行人 / R3d 動態障礙物 / R3s 靜態障礙物），各自給自己的升階條件，障礙物用 TTC_obs 不依賴 p_cross |
+| 2 | 全機無可行路徑：所有升階條件都含 TTC 或 t_ego，而車速與內參都不存在；p_cross（唯一有實證的訊號）沒有任何獨立觸發路徑 | 5.3 新增「意圖模式」：無車速時 p_cross 直接驅動 CAUTION_TRACK（上限黃燈）。5.4 新增「降級幾何模式」：無內參時用影像平面扇區跑幾何邏輯 |
+| 3 | 概念矛盾：企劃書主張「即使完全沒看到行人也要預警」，v1 紅燈卻要求 Phantom（需 ≥5 幀真實觀測）重現 → 從未觀測的行人永遠只能是黃燈 | 明確裁決（第 1 節）：紅燈資格只給「當前幀有真實觀測」的對象。R2b 純幾何假設行人上限黃燈＋語音，並用「準紅燈語音級」把緊迫性從顏色移到聲音 |
+
+---
+
+## 1. 核心裁決（2026-11-01 定案，不再討論）
+
+1. **紅燈資格 ＝ 當前幀存在真實觀測。**
+   - R1 顯性行人、R3s 靜態障礙物、R3d 動態障礙物：有紅燈資格。
+   - R2a Phantom（曾觀測後被遮擋、外推中）：無紅燈資格。重新取得真實觀測並接回 ID 後，身分轉為 R1，才有紅燈資格。
+   - R2b 假設行人（從未觀測，純幾何推定）：**永久無紅燈資格**，上限 CAUTION_BLIND（黃）＋語音「前方盲區，減速」。
+2. **障礙物本體納入同一張狀態機**，靜態與動態各一分支，與行人分支在同一幀聚合。
+3. 顏色與聲音分離：顏色代表「確認程度」，聲音代表「緊迫程度」。所以黃燈可以有很急的語音，紅燈一定伴隨急促音。
+
+裁決 1 的後果要講清楚：企劃書第 90 行的「假設性突圍」在「從未看到人」的最壞情境下，系統最高只會給黃色＋語音減速提示，不會有紅色緊急分級。這是刻意的產品決策（避免狼來了導致駕駛忽略警報），代價是紅色層的召回率只覆蓋已確認目標。企劃書措辭連動見第 10 節。
+
+---
+
+## 2. 風險對象分類（五類）
+
+| 代號 | 名稱 | 定義 | 資料來源 | 紅燈資格 | 狀態上限 |
+|---|---|---|---|---|---|
+| R1 | 顯性行人 | 當前幀有通過品質閘的真實骨架 | YOLO11n-pose + tracker | 有 | ALERT |
+| R2a | 遮蔽推定行人（幽靈） | 曾觀測 ≥5 幀，之後被遮擋，卡爾曼在 BEV 外推中 | Phantom Tracker | 無 | CAUTION_BLIND |
+| R2b | 遮蔽推定行人（假設） | 從未觀測，由盲區幾何＋假設突衝速度推定 | 盲區多邊形 + t_ped | 無 | CAUTION_BLIND |
+| R3s | 靜態障礙物 | 立體物的 BEV 速度 ≈0（違停車、變電箱、電線桿、花盆、護欄） | YOLO-det + 靜止判定 | 有 | ALERT |
+| R3d | 動態障礙物 | 有速度的交通參與者（前車、機車、單車、公車） | YOLO-det + tracker | 有 | ALERT |
+
+分類決策：
+- R1 與 R3d 的界線是「有無骨架」。有骨架就走 R1（意圖可用），無骨架走 R3d（只靠運動學）。
+- R3s 與 R3d 的界線是靜止判定：連續 15 幀 BEV 位移 < 0.3 m 或瞬時速度 < 0.2 m/s。停在路邊但可能在動的車（怠速、準備起步）保守起見仍歸 R3d。
+- 一個障礙物可以同時是 R3s/R3d（風險對象）與盲區產生器（遮蔽來源），兩者不衝突，各自計算。
+
+---
+
+## 3. 狀態定義（維持 v1 的 6 態）
+
+| 內部狀態 | 外部呈現 | 語義 | 觸發來源 |
+|---|---|---|---|
+| CRUISE | 綠 | 無目標進入行駛包絡線，或進入者 TTC 充裕 | 預設 |
+| TRACK_WATCH | 灰白（不加色） | 目標在走廊附近／意圖未定，僅追蹤不警告 | 任一類對象進 WATCH 區 |
+| CAUTION_TRACK | 黃 | 顯性目標有碰撞可能 | R1 / R3d / R3s 進黃區 |
+| CAUTION_BLIND | 黃（陰影扇區） | 盲區推演：可能有行人衝出，但未確認 | R2a / R2b |
+| ALERT | 紅 | 確認級危險 | R1 / R3d / R3s 進紅區 |
+| DEGRADED | 灰（閃爍外框） | 感測/參數無效，風險無法評估 | 車速無效、內參未校準、連續偵測失敗 |
+
+不新增狀態。CAUTION_TRACK 與 CAUTION_BLIND 是同一等級的兩個觸發來源，用「對象類別標籤」區分輸出契約，避免狀態爆炸（見第 7 節 badge 欄）。
+
+優先序（同時成立取最高）：**ALERT > CAUTION_BLIND > CAUTION_TRACK > TRACK_WATCH > CRUISE**。
+CAUTION_BLIND 高於 CAUTION_TRACK 的理由：盲區內無法觀察，駕駛對「看不見的危險」需要更多反應時間。
+DEGRADED 不覆蓋 ALERT（紅燈永遠優先），但角落必須顯示「評估降級」標記。
+
+設計原則（沿用 v1 並補充）：
+1. 升階立即、降階延遲（asymmetric hysteresis）。
+2. 確認為主、推定為輔：紅燈只給真實觀測（第 1 節裁決）。
+3. 資料無效不得升級：任一訊號缺輸入 → 該訊號 UNKNOWN，不得用它觸發警報。但**不得因此讓整條分支失效**（v1 的錯誤），要退到有資料的模式（5.3 / 5.4）。
+4. 狀態綁定 track ID：新 ID 從 CRUISE 起算，不繼承前一個目標的紅燈。
+5. 每個狀態都必須有可觀測輸出，否則無法驗收。
+
+---
+
+## 4. 輸入訊號與有效性
+
+| 訊號 | 來源 | 有效條件 | 無效時 |
+|---|---|---|---|
+| p_cross | ST-GCN 意圖頭 + 校準曲線 | 骨架平均信心 ≥0.30、展開 >5px、track age ≥3 幀 | UNKNOWN → 該 R1 目標只能用 TTC 升階 |
+| TTC | 目標預測軌跡 ∩ 自車包絡線 | 車速有效、目標在走廊內、軌跡錨定誤差 ≤80px | 不計算 → 退回意圖模式（5.3） |
+| TTC_obs（R3s） | Y_lon / v_ego | 車速有效、內參已校準、障礙物接地點在走廊內 | UNKNOWN |
+| TTC_obs（R3d） | D_conflict / Δv，Δv = v_ego − v_obj·cos θ | 同上，且目標速度有效 | UNKNOWN |
+| t_ego | 盲區轉角距離 Y_c / v_ego | 車速有效 | BLIND 訊號 UNKNOWN → 降級幾何模式（5.4） |
+| d_lateral | BEV 公尺（轉角至包絡線橫向淨空） | 內參已校準 | 同上 |
+| Phantom 軌跡 | 卡爾曼外推 | 遮蔽前有 ≥5 幀真實觀測 | 不建立 Phantom，該目標視為 Lost |
+| corridor_roi | 人工標一次的畫面多邊形（正規化座標） | 存在 configs | 意圖模式不可用 |
+
+---
+
+## 5. 狀態轉移（每幀評估，30fps）
+
+### 5.1 確認目標分支（R1 / R3d / R3s）
+
+三個子型共用同一組升級骨架，差別只在「進紅區的證據」。
+
+```
+CRUISE ──(TTC ≤ 6.0)──► TRACK_WATCH
+TRACK_WATCH ──(依子型黃區條件)──► CAUTION_TRACK
+CAUTION_TRACK ──(依子型紅區條件，連續 2 幀)──► ALERT
+ALERT ──(TTC > 1.9 且證據不足，持續 5 幀；或目標消失)──► CAUTION_TRACK
+CAUTION_TRACK ──(TTC > 3.4 且證據不足，持續 10 幀)──► TRACK_WATCH
+TRACK_WATCH ──(TTC > 6.0 或離開走廊，持續 15 幀)──► CRUISE
+```
+
+子型條件表：
+
+| 子型 | 黃區（CAUTION_TRACK） | 紅區（ALERT） |
+|---|---|---|
+| R1 顯性行人 | TTC ≤3.0 或 (p_cross ≥0.70 且 TTC ≤4.0) | TTC ≤1.5 且 p_cross ≥0.50 |
+| R3d 動態障礙物 | TTC ≤3.0 且 |X_lat| ≤ corridor_half_width + margin | TTC ≤1.5 且在走廊內 |
+| R3s 靜態障礙物 | TTC_obs ≤3.0 且接地點在走廊內 | TTC_obs ≤1.5 且在走廊內 |
+
+- 走廊判定：|X_lat| ≤ corridor_half_width（預設 0.9 m，即 1.8 m 車寬的一半）+ corridor_margin（0.3 m）。
+- 目標離開走廊（橫向超出包絡線 + 0.5 m）→ 直接降回 TRACK_WATCH，不經 CAUTION。
+- 目標 ID 切換 → 新 ID 從 CRUISE 起算，舊 ID 狀態丟棄。
+- R3s 不具 p_cross，紅區條件**不含意圖項**。這是 v1 最大的漏洞修正：走廊內一輛違停車 TTC 1.2s 必須能報紅。
+- R3d 的 Δv ≤0（同向且更快）→ TTC 視為 ∞，只留在 TRACK_WATCH。
+
+### 5.2 遮蔽推定分支（R2a / R2b）
+
+```
+（無障礙物）──► 不評估
+R2a 建立（見下）──► CAUTION_BLIND（badge 標「幽靈」）
+R2b 條件成立 ──► CAUTION_BLIND（badge 標「推定」）
+CAUTION_BLIND(R2a) ──(重新取得真實觀測且 ID 接回)──► 轉 R1，交 5.1 判定
+CAUTION_BLIND(R2a) ──(外推 > phantom_fade_s 未重現)──► 若盲區仍在則降為 R2b，否則 Lost
+CAUTION_BLIND(R2b) ──(d_lateral > 3.0 或 t_ego > 2.6 持續 10 幀)──► 無警報
+```
+
+R2a Phantom 建立條件：
+1. 該 track 累積真實觀測 ≥ phantom_min_obs_frames（5 幀）；
+2. bbox 與某障礙物 footprint 重疊 ≥30%，或骨架平均信心掉到 <0.30；
+3. 建立後繼承最後 3 幀的平均速度向量，卡爾曼在 BEV 外推 1.0–1.5 s。
+
+R2b 假設行人條件（沿用企劃書解析式）：
+- t_ped = d_lateral / v_ped_hypo，v_ped_hypo = 2.5 m/s；
+- t_ego = Y_c / v_ego；
+- 觸發：d_lateral ≤ 2.5 m 且 t_ego ≤ 2.0 s，連續 2 幀。
+
+**準紅燈語音級（v2 新增）**：R2b 永遠不會變紅，但緊迫性不能因此消失，改用聲音表達。
+- 當 |t_ego − t_ped| ≤ hypo_urgency_dt（0.4 s）——代表自車與假設行人幾乎同時抵達轉角，幾何上高機率相撞——語音升級為「前方盲區，立即減速」＋連續短促音，**HUD 顏色仍為黃**。
+- 否則為普通級：「前方盲區，減速」＋單短嗶。
+- 這條讓「未確認但極可能相撞」有升階出口，同時不違反裁決 1。誤報統計要單獨算 D5。
+
+### 5.3 意圖模式（無車速）
+
+觸發：v_ego UNKNOWN。目的：讓目前唯一有實證的 p_cross 有一條可行的升階路徑（v1 完全沒有）。
+
+```
+R1 目標 ──(p_cross ≥ 0.70 且 bbox 底邊中點落在 corridor_roi 內，連續 3 幀)──► CAUTION_TRACK（黃）
+R1 目標 ──(p_cross < 0.35，持續 10 幀，或離開 corridor_roi)──► TRACK_WATCH
+```
+
+- 上限黃燈：無車速不能算 TTC，不得升 ALERT。
+- badge 標「意圖模式」，BEV 不畫陰影。
+- R3s / R3d 在此模式下**完全不可評估**（沒有速度就沒有 TTC），狀態維持 WATCH，不得報警。
+- D3 驗收要分開統計此模式的黃燈誤報率（預期明顯高於正常模式）。
+
+### 5.4 降級幾何模式（無內參）
+
+觸發：內參未校準。目的：在標定完成前先驗證遮蔽幾何與 UI 邏輯，避免概念階段零實作。
+
+- 用影像平面近似 blind polygon：以畫面底部中心 (W/2, H) 為相機原點，向障礙物 bbox 左下角與右下角投射直線並延伸至畫面上緣，合成 2D 扇區。
+- 可算：行人 bbox 中點是否進入扇區、扇區覆蓋畫面比例、扇區與障礙物的方位關係。
+- 不可算：公尺距離、d_lateral、t_ego、TTC。**此模式下禁止輸出任何公尺數字。**
+- 上限：TRACK_WATCH 或 CAUTION_BLIND 的「幾何提示」變體，badge 標「未校準」。
+- 用途界定：只用於概念驗證與 UI 邏輯，不可作為距離精度結論，不可寫進報告的性能數據。
+
+### 5.5 全域聚合
+
+每幀：`global = max(所有 R1/R3d/R3s 狀態, 所有 R2a/R2b 狀態, DEGRADED)`，採第 3 節優先序。
+音效綁全域狀態；HUD 顏色綁目標自身狀態（黃框與紅框可同時存在）。
+多個 CAUTION_BLIND 同時成立時，取緊迫等級最高者（準紅燈語音級 > 普通級）決定語音。
+
+---
+
+## 6. 遲滯與防抖參數
+
+| 參數 | 初值 | 說明 |
+|---|---|---|
+| enter_alert_frames | 2 | 升紅確認幀數 |
+| exit_alert_frames | 5 | 降紅確認幀數 |
+| exit_alert_ttc | 1.9 s | 降紅門檻（比升紅 1.5 高 0.4） |
+| enter_caution_frames | 3 | 升黃確認 |
+| exit_caution_frames | 10 | 降黃確認 |
+| exit_caution_ttc | 3.4 s | 降黃門檻 |
+| blind_exit_margin | 0.5 m / 0.6 s | 盲區降階裕度 |
+| realert_cooldown | 1.0 s | 紅→黃後 1 秒內不得再升紅，除非 TTC ≤1.0 |
+| state_log_hz | 30 | 每幀寫狀態，供誤報/抖動統計 |
+| corridor_half_width | 0.9 m | 自車半車寬（車寬 1.8 m 先驗） |
+| corridor_margin | 0.3 m | 走廊側向裕度 |
+| obstacle_static_speed_eps | 0.2 m/s | 靜止判定速度門檻 |
+| obstacle_static_frames | 15 | 靜止判定連續幀數 |
+| v_ped_hypo | 2.5 m/s | 假設突衝速度（企劃書值） |
+| hypo_urgency_dt | 0.4 s | 準紅燈語音級的 |t_ego − t_ped| 門檻 |
+| phantom_min_obs_frames | 5 | Phantom 建立所需真實觀測幀數 |
+| phantom_fade_s | 1.5 s | 幻影外推上限 |
+| ego_intent_p_threshold | 0.70 | 意圖模式黃燈門檻 |
+| ego_intent_frames | 3 | 意圖模式確認幀數 |
+
+全部放 configs/default.yaml 的 `risk:` 區塊（目前該區塊還不存在，需新建），不寫死在程式碼。
+
+---
+
+## 7. 每狀態的輸出契約
+
+| 狀態 | 對象類別 | HUD 框 | Badge | BEV | 語音 | Log |
+|---|---|---|---|---|---|---|
+| CRUISE | — | 白 | ID + 機率 | 無陰影 | 無 | state=cruise |
+| TRACK_WATCH | R1 | 白 | ID + p(cross) | 無 | 無 | state=watch |
+| TRACK_WATCH | R3s/R3d | 白 | 類別 + 距離 | 無 | 無 | state=watch |
+| CAUTION_TRACK | R1 | 黃 | ID + p + TTC | 目標軌跡 | 單短嗶（可關） | state=caution_ped |
+| CAUTION_TRACK | R3s/R3d | 黃 | 類別 + TTC_obs | 目標框 + 走廊 | 單短嗶 | state=caution_obst |
+| CAUTION_TRACK | R1（意圖模式） | 黃 | ID + p +「意圖模式」 | 不畫 | 單短嗶 | state=caution_intent |
+| CAUTION_BLIND（普通） | R2a/R2b | 黃（障礙物框） | 「盲區」+ 幽靈/推定 | 黃色陰影扇區 | 「前方盲區，減速」 | state=blind_caution |
+| CAUTION_BLIND（準紅燈） | R2b | 黃（障礙物框，不閃） | 「盲區 推定 高危」 | 黃色扇區（加深） | 「前方盲區，立即減速」+ 連續短音 | state=blind_urgent |
+| ALERT | R1/R3s/R3d | 紅（閃爍 5Hz） | ID/類別 + TTC + p | 紅色軌跡 + 扇區 | 連續急促（≥2Hz） | state=alert + class |
+| DEGRADED | — | 灰閃 | 「評估降級：<原因>」 | 不畫陰影 | 無 | state=degraded + reason |
+
+---
+
+## 8. 與現有程式的接點
+
+- 現況：utils/visualization.py 以 p_cross 0.35/0.70 直接映射 SAFE/CAUTION/HIGH_ALERT，且 show_risk_color=False 全關。這是單訊號顏色映射，不是狀態機。
+- 新增 utils/risk_state.py：
+  - `class ConfirmTargetSM`：per-track，三子型共用，update(cls, ttc, p_cross, in_corridor, valid)
+  - `class OcclusionSM`：per-obstacle，update(d_lateral, t_ego, phantom_state, valid)
+  - `class IntentModeSM`：v_ego 無效時的 R1 分支
+  - `class RiskAggregator`：回傳 global state + 各對象 state + 語音級
+- pipeline/demo.py / demo_dual.py 改為：先算 state，再交 draw_pedestrian_prediction(..., risk_state=...)；visualization 只負責畫。
+- demo_dual 的 veh-det 目前只畫框，需補上「靜止判定」與 BEV 接地點，R3s 分支才有輸入。
+- 每幀寫 output/state_log.csv（frame, track_id, obj_class, state, p, ttc, d_lateral, t_ego, voice_level, reason）。
+
+---
+
+## 9. 驗收方式
+
+1. F1：有驚險事件的片段回放，比對分級與人工標註一致率（≥80%）。
+2. F2：p_cross 高但 TTC 遠的衝突案例落在 WATCH/CAUTION_TRACK，不誤升紅。
+3. F3（v2 新增，v1 無法通過）：走廊內靜態障礙物（違停車/變電箱）回放，確認能升到 ALERT 並帶 TTC_obs；同時統計障礙物誤報（目標 <0.5 次/10 分鐘）。
+4. F4（v2 新增）：拔掉車速輸入跑意圖模式，確認 p_cross 能驅動黃燈、且不出現紅燈；統計誤報率。
+5. D3：10 分鐘正常行駛片段，統計 CAUTION 以上觸發次數（<1 次/分鐘）與紅燈誤報（應為 0）。
+6. D5（v2 新增）：準紅燈語音級觸發次數 vs 人工標註的鬼探頭事件，算召回與誤報；目標召回 ≥70%、誤報 ≤0.3 次/10 分鐘。
+7. 抖動：同一目標 5 秒內紅↔黃翻轉 ≤1 次。
+8. DEGRADED：拔掉車速輸入，確認只退化為灰階提示，不出現紅黃誤報。
+9. 降級幾何模式：確認輸出中不含任何公尺數字（可用 grep assertion 驗）。
+
+---
+
+## 10. 對企劃書措辭的連動調整
+
+企劃書 README.md 第 90 行原文：
+
+> **即使視野中完全未偵測到行人**，只要存在會阻斷視線的立體障礙物，系統依據防禦性駕駛模型啟動假設性交會檢驗
+
+建議改為：
+
+> 即使視野中完全未偵測到行人，只要存在會阻斷視線的立體障礙物，系統即依防禦性駕駛模型啟動假設性交會檢驗，輸出**黃色盲區警示與語音減速提示**，將駕駛的反應時間提前 1～3 秒；紅色緊急分級仍僅保留給已確認目標。
+
+理由：裁決 1 之後，若企劃書仍宣稱未確認場景可觸發紅色／緊急制動，口試時「你的核心創新為什麼報不出紅燈」會是必被問的一題。改成主張「提前量」與「確認前的減速提示」，與系統定位（預警系统，非自動緊急制動）一致，也守得住學術誠信。
+
+同樣，第 116 行風險分級矩陣的紅色條件「TTC ≤1.5 且 P_cross >0.5」需補一列障礙物條件，否則表格本身與模組 1 的障礙物偵測互相矛盾。
+
+---
+
+## 11. 未決事項
+
+1. 車速來源：OBD-II / 手機 GPS / 純視覺估測（v1 §9.1 沿用，仍未決）。未定之前全線跑意圖模式 + 降級幾何模式。
+2. 音效政策：黃燈是否一律出聲。裁決 1 已使盲區必須出語音，其餘黃燈（R1/R3）仍待定；車機情境建議只語音、不嗶聲。
+3. 障礙物類別表：COCO 通用（car/truck/bus/motorcycle）＋台灣在地微調（utility_box 變電箱、blind_corner 盲角牆面）需要各類別樣本量與驗收門檻。
+4. 靜止判定門檻（0.2 m/s / 15 幀）需用實際片段校準，怠速車與臨停車容易誤判。
+5. 煞停可行性（TTC_brake = v_ego / (2·a_max)）是否納入 v2.1：幾何上 TTC_obs 1.8s 在高速下其實已煞不住，純用固定 1.5s 門檻會漏報。列為候選，需先定 a_max 假設。
+6. 多層遮蔽（障礙物遮住另一個障礙物、遮蔽鏈）：企劃書的 2.5D 盒子射線可支援，但概念層尚未定義狀態，建議 v3 再處理。
