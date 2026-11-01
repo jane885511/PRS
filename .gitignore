@@ -1,17 +1,22 @@
-# 資料與產出（不進版控，實際位置見 README 的「資料位置」）
-data/
-output/
+# 大型資料與產出（不進版控，實際位置見 README 的「資料位置」）
+/data/
+/output/
+/outputs/
 measurements/*.mp4
+pocs/**/output/
+pocs/**/screenshots/*.jpg
 
-# 模型權重：本 repo 只放已畢業的模型，訓練產物留 poc repo
+# 模型權重：YOLO 基礎權重可重新下載，不進版控；已訓練的小型模型權重保留
 weights/*.pt
 weights/*.onnx
 
-# Python
+# Python 與環境
 __pycache__/
+**/__pycache__/
 *.py[cod]
 .venv/
 venv/
+.env_detected.json
 
 # 雜項
 *.log

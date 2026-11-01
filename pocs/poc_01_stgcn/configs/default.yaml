@@ -1,0 +1,52 @@
+# Pedestrian Action & Trajectory Prediction Configuration
+
+model:
+  in_channels: 3               # (x, y, confidence)
+  num_joints: 17              # COCO-17 keypoints
+  window_size: 20             # Observation horizon (frames T=20)
+  pred_len: 16                # Future prediction horizon (frames T_f=16)
+  num_classes: 2              # 0: Not Crossing, 1: Crossing
+  channels: [64, 64, 64, 128, 128, 256] # ST-GCN block channels
+  temporal_kernel_size: 9     # 1D Temporal convolution kernel size
+  dropout: 0.1
+  graph_strategy: "distance"  # Distance partitioning (k=1 center, k=2 neighbor, k>=3 distant)
+  max_hop: 2
+
+training:
+  epochs: 60
+  batch_size: 32
+  learning_rate: 0.001
+  weight_decay: 0.0001
+  lambda_traj: 1.5            # Multi-task loss weight for trajectory MSE
+  lr_scheduler: "cosine"      # cosine / step
+  warmup_epochs: 5
+  seed: 42
+  num_workers: 0              # 0 for Windows compatibility
+  save_dir: "./checkpoints"
+  checkpoint_interval: 10
+  patience: 15
+
+data:
+  train_path: "./data/train_poses.npz"
+  val_path: "./data/val_poses.npz"
+  test_path: "./data/test_poses.npz"
+  normalize_coords: true      # Normalize coordinates to [0, 1] relative to frame
+  reference_joint: 11         # Hip joint index (11: left hip, 12: right hip, or mean)
+  augmentations:
+    horizontal_flip: true
+    random_noise: true
+    temporal_jitter: true
+
+pipeline:
+  yolo_model: "yolo11n-pose.pt" # YOLOv11 nano pose detector
+  device: "cpu"                # 'cuda' or 'cpu'
+  conf_threshold: 0.35
+  iou_threshold: 0.45
+  tracker:
+    iou_match_threshold: 0.3
+    max_lost_frames: 30
+    min_hits: 3
+    window_size: 20
+  risk_assessment:
+    caution_threshold: 0.35    # Crossing probability >= 0.35 -> Caution (Yellow)
+    alert_threshold: 0.70      # Crossing probability >= 0.70 -> Warning (Red)

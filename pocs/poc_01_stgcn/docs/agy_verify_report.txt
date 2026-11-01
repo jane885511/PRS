@@ -1,0 +1,97 @@
+TRAJECTORY ANCHORING PIXEL-WISE VERIFICATION REPORT
+===================================================
+
+Requirement: For 5 sampled frames per video, distance between every drawn trajectory line's first point
+and the nearest pedestrian bbox center must be <= 80px (hip area). PASS if all gaps <= 80px.
+
+SUMMARY TABLE:
+Video                    | Frames Rendered  | Render FPS (pipeline)  | Max Gap (px)   | Result  
+--------------------------------------------------------------------------------------------
+agy_out_0025.mp4         | 210              | 156.7 fps (pipeline)   | 25.84          | PASS    
+agy_out_tju_inter.mp4    | 917              | 117.0 fps (pipeline)   | 48.34          | PASS    
+agy_out_tju_herzen.mp4   | 613              | 99.7 fps (pipeline)    | 19.00          | PASS    
+
+
+DETAILED PER-VIDEO BREAKDOWN:
+============================================================
+
+Video: agy_out_0025.mp4
+Total Frames Rendered: 210
+Render FPS: 10.5 fps (wall-clock) / 156.7 fps (pipeline)
+Max Observed Gap: 25.84 px
+Status: PASS
+Sampled Frames Details:
+  Frame 150:
+    Track ID  1: BBox Center = (632.1, 662.7), Traj Start = (626.2, 663.7), Gap = 6.01 px [PASS=True]
+    Track ID  2: BBox Center = (725.0, 663.3), Traj Start = (728.0, 660.7), Gap = 3.90 px [PASS=True]
+  Frame 165:
+    Track ID  1: BBox Center = (494.9, 676.0), Traj Start = (500.5, 672.3), Gap = 6.80 px [PASS=True]
+    Track ID  2: BBox Center = (649.0, 680.0), Traj Start = (656.4, 682.7), Gap = 7.90 px [PASS=True]
+    Track ID  3: BBox Center = (548.7, 669.3), Traj Start = (539.4, 668.4), Gap = 9.39 px [PASS=True]
+    Track ID  4: BBox Center = (692.2, 679.7), Traj Start = (685.2, 679.0), Gap = 7.05 px [PASS=True]
+  Frame 175:
+    Track ID  1: BBox Center = (391.0, 683.1), Traj Start = (403.8, 679.1), Gap = 13.47 px [PASS=True]
+    Track ID  2: BBox Center = (567.3, 689.9), Traj Start = (576.7, 686.5), Gap = 10.05 px [PASS=True]
+    Track ID  3: BBox Center = (445.8, 679.8), Traj Start = (447.2, 676.4), Gap = 3.67 px [PASS=True]
+    Track ID  4: BBox Center = (641.0, 684.7), Traj Start = (616.0, 681.8), Gap = 25.13 px [PASS=True]
+  Frame 185:
+    Track ID  1: BBox Center = (248.6, 688.6), Traj Start = (249.5, 683.4), Gap = 5.31 px [PASS=True]
+    Track ID  2: BBox Center = (419.5, 706.6), Traj Start = (423.3, 710.5), Gap = 5.46 px [PASS=True]
+    Track ID  4: BBox Center = (538.5, 692.6), Traj Start = (532.4, 684.3), Gap = 10.32 px [PASS=True]
+    Track ID  5: BBox Center = (328.4, 687.7), Traj Start = (322.4, 681.2), Gap = 8.85 px [PASS=True]
+  Frame 200:
+    Track ID  1: BBox Center = (77.2, 732.1), Traj Start = (64.1, 754.4), Gap = 25.84 px [PASS=True]
+    Track ID  4: BBox Center = (348.2, 751.7), Traj Start = (340.1, 739.1), Gap = 14.94 px [PASS=True]
+    Track ID  6: BBox Center = (224.0, 734.5), Traj Start = (221.1, 755.9), Gap = 21.54 px [PASS=True]
+
+------------------------------------------------------------
+
+Video: agy_out_tju_inter.mp4
+Total Frames Rendered: 917
+Render FPS: 10.0 fps (wall-clock) / 117.0 fps (pipeline)
+Max Observed Gap: 48.34 px
+Status: PASS
+Sampled Frames Details:
+  Frame 100:
+    Track ID  1: BBox Center = (687.6, 783.3), Traj Start = (732.1, 764.4), Gap = 48.34 px [PASS=True]
+  Frame 250:
+    Track ID  1: BBox Center = (742.1, 764.2), Traj Start = (765.7, 744.0), Gap = 31.09 px [PASS=True]
+  Frame 450:
+    Track ID  1: BBox Center = (745.7, 753.2), Traj Start = (778.5, 734.7), Gap = 37.64 px [PASS=True]
+  Frame 650:
+    Track ID  1: BBox Center = (742.2, 746.8), Traj Start = (775.0, 727.7), Gap = 37.93 px [PASS=True]
+  Frame 850:
+    Track ID  1: BBox Center = (734.5, 760.8), Traj Start = (740.5, 733.9), Gap = 27.64 px [PASS=True]
+    Track ID  3: BBox Center = (576.3, 559.4), Traj Start = (574.9, 562.9), Gap = 3.78 px [PASS=True]
+
+------------------------------------------------------------
+
+Video: agy_out_tju_herzen.mp4
+Total Frames Rendered: 613
+Render FPS: 12.8 fps (wall-clock) / 99.7 fps (pipeline)
+Max Observed Gap: 19.00 px
+Status: PASS
+Sampled Frames Details:
+  Frame 50:
+    Track ID  1: BBox Center = (672.5, 773.3), Traj Start = (676.5, 779.6), Gap = 7.48 px [PASS=True]
+    Track ID  3: BBox Center = (765.6, 754.9), Traj Start = (762.6, 761.8), Gap = 7.46 px [PASS=True]
+    Track ID  4: BBox Center = (731.9, 814.4), Traj Start = (723.9, 829.8), Gap = 17.41 px [PASS=True]
+    Track ID  7: BBox Center = (102.0, 843.8), Traj Start = (106.2, 853.6), Gap = 10.70 px [PASS=True]
+  Frame 150:
+    Track ID  1: BBox Center = (722.4, 754.4), Traj Start = (727.1, 755.5), Gap = 4.82 px [PASS=True]
+    Track ID  3: BBox Center = (832.1, 750.2), Traj Start = (829.9, 751.0), Gap = 2.29 px [PASS=True]
+    Track ID 11: BBox Center = (632.2, 766.7), Traj Start = (633.5, 762.2), Gap = 4.70 px [PASS=True]
+  Frame 250:
+    Track ID  1: BBox Center = (831.8, 736.6), Traj Start = (831.2, 747.0), Gap = 10.38 px [PASS=True]
+    Track ID  3: BBox Center = (884.7, 745.5), Traj Start = (884.0, 746.3), Gap = 1.04 px [PASS=True]
+    Track ID 11: BBox Center = (490.7, 821.8), Traj Start = (487.2, 829.9), Gap = 8.84 px [PASS=True]
+  Frame 350:
+    Track ID  3: BBox Center = (897.3, 748.7), Traj Start = (894.3, 747.1), Gap = 3.41 px [PASS=True]
+    Track ID 12: BBox Center = (273.2, 804.0), Traj Start = (290.5, 811.8), Gap = 19.00 px [PASS=True]
+    Track ID 14: BBox Center = (250.1, 798.5), Traj Start = (258.2, 797.0), Gap = 8.24 px [PASS=True]
+  Frame 450:
+    Track ID  3: BBox Center = (920.0, 751.5), Traj Start = (918.5, 751.1), Gap = 1.55 px [PASS=True]
+    Track ID 16: BBox Center = (582.1, 749.3), Traj Start = (579.0, 744.6), Gap = 5.65 px [PASS=True]
+
+------------------------------------------------------------
+

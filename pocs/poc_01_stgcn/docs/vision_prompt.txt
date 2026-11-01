@@ -1,0 +1,6 @@
+Please analyze the image file demo_ped_zoom.jpg in the current directory. This is a screenshot from a computer vision research demo about traffic safety analysis. Answer in Traditional Chinese, plainly:
+1) 圖中綠色矩形框和線條覆蓋在什麼物體上?
+2) 綠色圓點和線段構成的形狀, 從畫面哪裡延伸到哪裡?
+3) 圖的下半部地面上有什麼條紋圖案?
+4) 圖中人形是走路中還是靜止?
+Do not mention any person by identity. Purely describe visual elements.
