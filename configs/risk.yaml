@@ -1,0 +1,65 @@
+# Risk Engine & Geometric Reasoning Default Parameters
+# Aligned with docs/03_風險狀態機與幾何演算法.md Section 6
+
+# T1 Hysteresis & Thresholds
+enter_alert_frames: 2
+exit_alert_frames: 5
+alert_ttc: 1.5
+alert_p_cross: 0.50
+exit_alert_ttc: 1.9
+
+enter_caution_frames: 3
+exit_caution_frames: 10
+caution_ttc: 3.0
+caution_intent_p_cross: 0.70
+caution_intent_ttc: 4.0
+exit_caution_ttc: 3.4
+
+watch_ttc: 6.0
+exit_watch_frames: 15
+
+realert_cooldown: 1.0
+realert_override_ttc: 1.0
+
+# Ego Driving Corridor & Vehicle Geometry
+corridor_half_width: 0.9
+corridor_margin: 0.3
+corridor_exit_margin: 0.5
+vehicle_length: 4.5
+ego_margin: 1.0
+
+# Obstacle Static Detection
+obstacle_static_speed_eps: 0.2
+obstacle_static_disp_eps: 0.3
+obstacle_static_frames: 15
+
+# Occlusion & Latent Pedestrian (L)
+occlusion_overlap_ratio: 0.30
+occlusion_kp_conf: 0.30
+occlusion_trigger_frames: 3
+latent_min_obs_frames: 5
+latent_max_occlusion_s: 2.5
+latent_red_eligible: false
+latent_high_vel_std: 0.5
+tcorridor_spare: 0.3
+
+# T3 Blind-Spot Interval Speed Gate
+v_walk: 0.8
+v_typ: 1.3
+v_mid_min: 1.0
+v_mid_max: 2.5
+v_max: 4.0
+hypo_eval_t_ego_max: 2.5
+
+# Intent Mode (v_ego is None)
+ego_intent_p_threshold: 0.70
+ego_intent_exit_p: 0.35
+ego_intent_frames: 3
+ego_intent_exit_frames: 10
+
+# Normalized 2D Corridor Trapezoid ROI [x_norm, y_norm] for Intent Mode
+corridor_roi_norm:
+  - [0.36, 1.00]
+  - [0.45, 0.58]
+  - [0.55, 0.58]
+  - [0.64, 1.00]

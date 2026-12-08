@@ -1,0 +1,10 @@
+# Simulated Dashcam / Android Phone Main Lens Calibration
+width: 960
+height: 540
+fx: 720.0
+fy: 720.0
+cx: 480.0
+cy: 270.0
+height_m: 1.35
+pitch_deg: 4.0
+y_cam_offset: 0.0
